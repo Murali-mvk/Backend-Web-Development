@@ -21,13 +21,38 @@
 //     Then call handleEvent(event) inside setImmediate(() => { ... })
 
 const { handleEvent } = require('./eventHandlers');
-
-// TODO: implement
-
 const _processedIds = new Set();
+const crypto = require('node:crypto');
 
-async function handleWebhook(req, res) {
-  res.status(501).json({ error: 'not implemented' });
+function handleWebhook(req, res) {
+  const signature = req.headers['x-webhook-signature'];
+  const secret = process.env.WEBHOOK_SECRET;
+
+  if (typeof signature !== 'string' || !/^sha256=[a-f0-9]{64}$/i.test(signature) || !secret) {
+    return res.status(401).json({ error: 'Invalid signature' });
+  }
+
+  const expected = crypto.createHmac('sha256', secret).update(req.body).digest();
+  const received = Buffer.from(signature.slice('sha256='.length), 'hex');
+
+  if (received.length !== expected.length || !crypto.timingSafeEqual(expected, received)) {
+    return res.status(401).json({ error: 'Invalid signature' });
+  }
+
+  const event = JSON.parse(req.body);
+
+  if (_processedIds.has(event.id)) {
+    return res.status(200).json({ status: 'already_processed' });
+  }
+
+  _processedIds.add(event.id);
+  res.status(200).json({ status: 'received' });
+
+  setImmediate(() => {
+    Promise.resolve()
+      .then(() => handleEvent(event))
+      .catch((error) => console.error('Webhook event processing failed:', error));
+  });
 }
 
 module.exports = { handleWebhook, _processedIds };
